@@ -1,0 +1,18 @@
+name: GDVal Required Verify
+
+on:
+  pull_request:
+    branches: [main]
+  merge_group:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  verify:
+    uses: EthicalLeadership/GDVal-Hermetic-Pipeline-Guard/.github/workflows/gdval-verify.yml@ca3c252815d3dc01664b9b96c0da778eab1161d7
+    with:
+      tooling_sha: 'ca3c252815d3dc01664b9b96c0da778eab1161d7'
+    permissions:
+      contents: read
+      id-token: write
