@@ -10,9 +10,9 @@ permissions: {}
 
 jobs:
   verify:
-    uses: EthicalLeadership/gdval-security-tooling/.github/workflows/gdval-verify.yml@bf60c45d741e5ecb4be46a5a038d3c3ce4828dd7bea82f9a37c121e0d4f34a91
+    uses: EthicalLeadership/GDVal-Hermetic-Pipeline-Guard/.github/workflows/gdval-verify.yml@ca3c252815d3dc01664b9b96c0da778eab1161d7
     with:
-      tooling_sha: 'bf60c45d741e5ecb4be46a5a038d3c3ce4828dd7bea82f9a37c121e0d4f34a91'
+      tooling_sha: 'ca3c252815d3dc01664b9b96c0da778eab1161d7'
     permissions:
       contents: read
       id-token: write
