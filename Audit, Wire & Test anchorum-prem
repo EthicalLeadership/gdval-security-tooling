@@ -1,0 +1,30 @@
+Audit, verify wiring, and test `/home/kark/anchorum-prem` (`EthicalLeadership/Anchorum-Premise-Main-1`), and wire it to `EthicalLeadership/gdval-security-tooling` at `<TOOLING_SHA>`.
+Report only verified file paths, symbols, command outputs, and line numbers from files you actually read.
+
+## 1. Inspect Recent Changes
+- Run `git status` and `git log -n 15 --oneline`.
+- Diff against `origin/main` (or the earliest available parent if `< 5` commits / shallow clone) and list all added, modified, or renamed files grouped by:
+  - Backend (`server.py`, `ingestor.py`, `ocr_dossier.py`, `gdval_sign.py`, `dossier_index.sqlite`, `audit_ledger.jsonl`)
+  - Quarantined factory (`factory/`)
+  - Frontend (`interface/src/`, `ui/`)
+  - CI / tests / configs
+
+## 2. Verify Wiring & Security Invariants
+- **Backend <-> Frontend:** Match every FastAPI route in `server.py` against `interface/src/` (`#/intake`, `#/timeline`, `#/dossier-ocr`, `#/editor`, `#/strategy`) and `Authorization: Bearer` headers. Verify `ui/` is rebuilt from `interface/src/` if frontend source changed.
+- **Ingestion Security (`ingestor.py`):** Verify `O_NOFOLLOW` / `fstat` (`S_ISREG`) protection (flag if `O_NOFOLLOW` is only applied to the final path component instead of per-component traversal), `DOS-<sha256>` ID generation, and whether zip-bomb limits are enforced during streaming decompression rather than after buffering into `BytesIO`.
+- **Persistence & Crypto:** Verify `dossier_index.sqlite` (WAL + FTS5) and `audit_ledger.jsonl` hash-chaining match `server.py` and `gdval_sign.py`. Scan git working tree and recent commits for unencrypted keys (`*.pem`, `*.key`, `*.ed25519`, `id_ed25519`).
+- **Deterministic vs. Probabilistic Lane Isolation (CRITICAL):** Confirm `factory/` (`provenance.py`, `writer.py`, `generate.py`) and any LLM helpers cannot mutate deterministic engine state, `policy.cel` rules remain quarantined/commented, and citations default to `UNVERIFIED`.
+- **CI Caller Wiring:** Update `.github/workflows/` (`gdval-required-verify.yml`, `gdval-guard.yml`, `gdval-sign.yml`) to call `EthicalLeadership/gdval-security-tooling/.github/workflows/gdval-verify.yml@<TOOLING_SHA>` with `tooling_sha: "<TOOLING_SHA>"` and caller `permissions: { contents: read, id-token: write }`.
+
+## 3. Run Tests & Report Exact Counts
+Run and report exact pass/fail counts and full error traces:
+1. `pytest` (specify exact path/suite collected)
+2. `gdval_sign.py --mode verify-only --config <config> --input . --print-manifest-sha256`
+3. `npx tsc --noEmit --strict` (in `interface/`), Vitest, and Playwright (if configured)
+4. `uvicorn` smoke check on `127.0.0.1:8000` (start, hit health/verify endpoint, shut down cleanly)
+
+## 4. Output
+1. **Verified Working** (component, command, exact output/counts)
+2. **Wiring Gaps / Security Findings** (file, line, exact mismatch — including any `O_NOFOLLOW` or `BytesIO` zip-bomb gaps)
+3. **Lane-Isolation Status**
+4. **Recommended Fix Order** (do not alter deterministic rules without confirmation)
