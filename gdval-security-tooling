@@ -1,0 +1,37 @@
+Populate `EthicalLeadership/gdval-security-tooling` (public-read, zero secrets). Do not invent facts or leave unresolved placeholders silently.
+
+## Inputs / Required Values
+- Verification API host: `<API_HOST>` (if still a placeholder, STOP and report as a blocker before writing `.github/workflows/gdval-verify.yml`).
+- Action SHAs: pin `actions/checkout` to `<CHECKOUT_SHA>` and `step-security/harden-runner` to `<HARDEN_RUNNER_SHA>` (40-char hex SHAs with `# v4` / `# v2` comments).
+
+## Files to Create
+1. `.github/workflows/gdval-verify.yml`:
+   - Trigger: `on: workflow_call` with `inputs.tooling_sha` (`required: true`, `type: string`).
+   - Root `permissions: {}`.
+   - Job `verify-content` (`runs-on: ubuntu-24.04`, `timeout-minutes: 5`, `permissions: { contents: read }`):
+     - `step-security/harden-runner@<HARDEN_RUNNER_SHA>` with `disable-sudo: true`, `egress-policy: block`, `allowed-endpoints: github.com:443 api.github.com:443 codeload.github.com:443 objects.githubusercontent.com:443`.
+     - Validate `TOOLING_SHA` (via `env:`) matches `^[0-9a-f]{40}$` BEFORE checkout.
+     - `actions/checkout@<CHECKOUT_SHA>` for target repo with `path: target-repo`, `persist-credentials: false`.
+     - `actions/checkout@<CHECKOUT_SHA>` for `EthicalLeadership/gdval-security-tooling` with `ref: ${{ inputs.tooling_sha }}`, `path: gdval-tooling`, `persist-credentials: false`.
+     - Install offline: `python3 -m venv .venv && .venv/bin/python -m pip install --no-cache-dir --no-index --find-links gdval-tooling/wheelhouse --only-binary=:all: --require-hashes -r gdval-tooling/requirements.txt`.
+     - Compute `TREE_HASH="$(git -C target-repo rev-parse 'HEAD^{tree}')"` and `MANIFEST_SHA256="$(.venv/bin/python gdval-tooling/gdval_sign.py --mode verify-only --config gdval-tooling/config.yaml --input target-repo --print-manifest-sha256)"`. Assert `^[0-9a-f]{40}$` and `^[0-9a-f]{64}$`. Export as job outputs.
+   - Job `register-verified` (`needs: verify-content`, `runs-on: ubuntu-24.04`, `timeout-minutes: 3`, `permissions: { id-token: write }`):
+     - `harden-runner` with `egress-policy: block`, `allowed-endpoints: *.actions.githubusercontent.com:443 <API_HOST>:443`.
+     - Pass `INPUT_TOOLING_SHA`, `TREE_HASH`, `MANIFEST_SHA256` via `env:`.
+     - If `ACTIONS_ID_TOKEN_REQUEST_URL` is empty: if `GITHUB_EVENT_NAME == "pull_request"`, log notice and `exit 0` (fork/bot PRs skip registration; `merge_group` and `/v1/sign` enforce fail-closed); otherwise `exit 1`.
+     - Fetch OIDC JWT with `audience=gdval-verify-register`, mask it (`::add-mask::`), verify `.job_workflow_sha == "$INPUT_TOOLING_SHA"`, and POST `{"tree_hash": ..., "manifest_sha256": ...}` to `https://<API_HOST>/v1/verify-register` with `Authorization: Bearer ${OIDC_JWT}`.
+
+2. `gdval_sign.py`:
+   - Sync from the existing `gdval_sign.py` in `/home/kark/anchorum-prem` (or `GDVal-Hermetic-Pipeline-Guard` if present; report exact source path).
+   - Ensure `--mode verify-only`, `--config`, `--input`, and `--print-manifest-sha256` are supported.
+   - `--print-manifest-sha256` must emit ONLY the 64-char lowercase hex digest to `stdout` on success, and emit EMPTY `stdout` + non-zero exit on any error (all logs/errors to `stderr`).
+   - Enforce `os.scandir`, `O_NOFOLLOW` / `fstat` (`S_ISREG`), NFC POSIX path normalization, and invalid UTF-8 rejection.
+
+3. `config.yaml`, `requirements.txt`, `wheelhouse/`, `README.md`, `templates/`:
+   - Create `config.yaml` matching `gdval_sign.py` schema.
+   - Generate hash-pinned `requirements.txt` and download `ubuntu-24.04` / `cp312` binary wheels into `wheelhouse/`.
+   - Test offline install in a clean venv using `--no-index --find-links wheelhouse --only-binary=:all: --require-hashes -r requirements.txt`.
+   - Document in `README.md` that the repo must be public-read with branch/tag rulesets locking writes, and include caller workflow templates (`gdval-required-verify.yml`, `gdval-guard.yml`, `gdval-sign.yml`) that grant `permissions: { contents: read, id-token: write }`.
+
+4. Run unit tests (tamper rejection, symlink rejection, `--print-manifest-sha256` stdout-only on pass and empty stdout on fail).
+5. Report all created files, test results, and the committed 40-char `<TOOLING_SHA>` once pushed.
