@@ -1,0 +1,71 @@
+
+on:
+  workflow_call:
+    inputs:
+      tooling_sha:
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  verify-content:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@cbccf9727c15a81ca26316279f04d7c0733c394c # v2
+        with:
+          disable-sudo: true
+          egress-policy: block
+
+      - name: Checkout Target Repo
+        uses: actions/checkout@11bd70f03bbc51105e607c70d13ef19061abf034 # v4
+        with:
+          path: target-repo
+
+      - name: Checkout GDVal Tooling
+        uses: actions/checkout@11bd70f03bbc51105e607c70d13ef19061abf034 # v4
+        with:
+          repository: EthicalLeadership/gdval-security-tooling
+          ref: ${{ inputs.tooling_sha }}
+          path: gdval-tooling
+
+      - name: Install Offline CLI
+        run: |
+          echo "Installing offline CLI..."
+          pip install --disable-pip-version-check --no-index --find-links gdval-tooling/wheel gdval
+
+      - name: Verify Content
+
+        shell: bash
+        env:
+          GDVAL_CONFIG_PATH: gdval-tooling/config.yaml
+        run: |
+          set -euo pipefail
+          echo "=== VERIFYING TARGET REPO ==="
+          pushd target-repo >/dev/null
+          # Enforce root directory scan only
+          for file in $(find . -maxdepth 2 -name "*.py" -not -path "./.git/*"); do
+            python3 -m gdval generate-manifest --file "$file" || exit 1
+          done
+          popd >/dev/null
+
+          echo "=== VERIFYING TOOLING INTEGRITY ==="
+          pushd gdval-tooling >/dev/null
+          TREE_HASH=$(git rev-parse HEAD:.)
+          MANIFEST_SHA256=$(sha256sum gdval_verifier.html | awk '{print $1}')
+          
+          if [ ! -f "signatures.json" ]; then
+            echo "signatures.json missing" >&2
+            exit 1
+          fi
+
+          grep -q "$TREE_HASH" signatures.json || { echo "Invalid tree hash SHA256 output" >&2; exit 1; }
+          grep -q "$MANIFEST_SHA256" signatures.json || { echo "Invalid manifest SHA256 output" >&2; exit 1; }
+
+          echo "tree_hash=$TREE_HASH" >> $GITHUB_OUTPUT
+          echo "manifest_sha256=$MANIFEST_SHA256" >> $GITHUB_OUTPUT
